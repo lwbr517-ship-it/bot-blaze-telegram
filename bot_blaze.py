@@ -1,3 +1,4 @@
+from datetime import timezone
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.chrome.service import Service
@@ -5,6 +6,8 @@ from webdriver_manager.chrome import ChromeDriverManager
 from datetime import datetime, timedelta
 import time
 import requests
+BR_TZ = timezone(timedelta(hours=-3))
+
 
 # ================= VARIÁVEIS GLOBAIS =================
 WIN = 0
@@ -75,7 +78,8 @@ def coletar_horarios():
 
 # ================= FILTRO POR HORA =================
 def brancos_da_hora_atual(horarios):
-    agora = datetime.now()
+    agora = datetime.now(BR_TZ)
+
     inicio = agora.replace(minute=0, second=0, microsecond=0)
     fim = inicio + timedelta(hours=1)
 
@@ -84,11 +88,13 @@ def brancos_da_hora_atual(horarios):
         dt = datetime.combine(
             agora.date(),
             datetime.strptime(h, "%H:%M:%S").time()
-        )
+        ).replace(tzinfo=BR_TZ)
+
         if inicio <= dt < fim:
             brancos.append(dt)
 
     return sorted(brancos)
+
 
 # ================= CÁLCULO =================
 def calcular_previsao(brancos):
