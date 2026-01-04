@@ -1,41 +1,23 @@
-from datetime import timezone
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import time
 import requests
-BR_TZ = timezone(timedelta(hours=-3))
 
+# ================= TIMEZONE BRASIL =================
+BR_TZ = timezone(timedelta(hours=-3))
 
 # ================= VARIÁVEIS GLOBAIS =================
 WIN = 0
 LOSS = 0
 
-# ================= FUNÇÃO DE ACERTIVIDADE =================
-def atualizar_acertividade(resultado):
-    global WIN, LOSS
-    if resultado == "win":
-        WIN += 1
-    elif resultado == "loss":
-        LOSS += 1
-
-    total = WIN + LOSS
-    porcentagem = (WIN / total * 100) if total > 0 else 0
-
-    mensagem = (
-        f"📊 <b>Acertividade</b>\n\n"
-        f"✅ Win: {WIN} / ❌ Loss: {LOSS}\n"
-        f"📈 Porcentagem: {porcentagem:.2f}%"
-    )
-    enviar_telegram(mensagem)
-
 # ================= CONFIGURAÇÕES =================
 URL = "https://www.bestblaze.com.br/doubleBrancosDia"
 
-TELEGRAM_TOKEN = "8323627087:AAE0mRvWXf0g6lkLnaI0WUfcv_nZV-Tjva8"
-CHAT_ID = "-5066982747"
+TELEGRAM_TOKEN = "SEU_TOKEN_AQUI"
+CHAT_ID = "SEU_CHAT_ID_AQUI"
 
 # ================= TELEGRAM =================
 def enviar_telegram(mensagem):
@@ -47,11 +29,33 @@ def enviar_telegram(mensagem):
     }
     requests.post(url, data=payload)
 
+# ================= ACERTIVIDADE =================
+def atualizar_acertividade(resultado):
+    global WIN, LOSS
+
+    if resultado == "win":
+        WIN += 1
+    else:
+        LOSS += 1
+
+    total = WIN + LOSS
+    porcentagem = (WIN / total * 100) if total > 0 else 0
+
+    mensagem = (
+        f"📊 <b>Acertividade</b>\n\n"
+        f"✅ Win: {WIN}\n"
+        f"❌ Loss: {LOSS}\n"
+        f"📈 {porcentagem:.2f}%"
+    )
+    enviar_telegram(mensagem)
+
 # ================= COLETA =================
 def coletar_horarios():
     options = webdriver.ChromeOptions()
-    options.add_argument("--headless")
+    options.add_argument("--headless=new")
     options.add_argument("--log-level=3")
+    options.add_argument("--lang=pt-BR")
+    options.add_argument("--disable-blink-features=AutomationControlled")
 
     driver = webdriver.Chrome(
         service=Service(ChromeDriverManager().install()),
@@ -59,7 +63,7 @@ def coletar_horarios():
     )
 
     driver.get(URL)
-    time.sleep(5)
+    time.sleep(6)
 
     horarios = []
 
@@ -76,98 +80,92 @@ def coletar_horarios():
     driver.quit()
     return sorted(horarios)
 
-# ================= FILTRO POR HORA =================
-def brancos_da_hora_atual(horarios):
+# ================= ÚLTIMOS 2 BRANCOS =================
+def ultimos_dois_brancos(horarios):
     agora = datetime.now(BR_TZ)
-
-    inicio = agora.replace(minute=0, second=0, microsecond=0)
-    fim = inicio + timedelta(hours=1)
-
     brancos = []
+
     for h in horarios:
         dt = datetime.combine(
             agora.date(),
             datetime.strptime(h, "%H:%M:%S").time()
         ).replace(tzinfo=BR_TZ)
+        brancos.append(dt)
 
-        if inicio <= dt < fim:
-            brancos.append(dt)
-
-    return sorted(brancos)
-
+    return sorted(brancos)[-2:]
 
 # ================= CÁLCULO =================
 def calcular_previsao(brancos):
-    if len(brancos) < 2:
-        return None
+    primeiro, segundo = brancos
 
-    primeiro = brancos[0]
-    segundo = brancos[1]
+    dig1 = primeiro.minute % 10
+    dig2 = segundo.minute % 10
 
-    digito1 = primeiro.minute % 10
-    digito2 = segundo.minute % 10
+    soma = dig1 + dig2
+    previsao = segundo + timedelta(minutes=soma)
 
-    soma_minutos = digito1 + digito2
-    previsao = segundo + timedelta(minutes=soma_minutos)
+    return primeiro, segundo, previsao, soma
 
-    return primeiro, segundo, previsao, soma_minutos
-
+# ================= MONITORAMENTO =================
 def monitorar_branco(previsao):
     gale = 0
     max_gale = 2
-    interval = 10  # minutos entre cada gale
+    intervalo = 10  # minutos
 
     while gale <= max_gale:
-        agora = datetime.now()
-        if agora >= previsao:
-            # Coletar novamente horários do site para ver se o branco saiu
-            horarios = coletar_horarios()
-            brancos = brancos_da_hora_atual(horarios)
+        agora = datetime.now(BR_TZ)
 
-            saiu = any(dt >= previsao - timedelta(minutes=1) and dt <= previsao + timedelta(minutes=1) for dt in brancos)
+        if agora >= previsao:
+            horarios = coletar_horarios()
+            brancos = ultimos_dois_brancos(horarios)
+
+            saiu = any(
+                previsao - timedelta(minutes=1) <= b <= previsao + timedelta(minutes=1)
+                for b in brancos
+            )
 
             if saiu:
-                enviar_telegram(f"✅ Branco saiu no horário previsto! Gale {gale} não necessário.")
+                enviar_telegram(f"✅ Branco confirmado! Gale {gale}")
                 atualizar_acertividade("win")
                 return
             else:
                 if gale < max_gale:
                     gale += 1
-                    previsao += timedelta(minutes=interval)
-                    enviar_telegram(f"⚠️ Branco não saiu. Vamos para Gale {gale}.\n⏰ Novo horário: {previsao.strftime('%H:%M')}")
+                    previsao += timedelta(minutes=intervalo)
+                    enviar_telegram(
+                        f"⚠️ Não saiu. Gale {gale}\n"
+                        f"⏰ Novo horário: {previsao.strftime('%H:%M')}"
+                    )
                 else:
-                    enviar_telegram(f"❌ Branco não saiu nem no Gale 2. Loss.")
+                    enviar_telegram("❌ Branco não saiu. LOSS.")
                     atualizar_acertividade("loss")
                     return
-        time.sleep(30)  # verifica a cada 30 segundos
 
+        time.sleep(30)
 
 # ================= MAIN =================
 def main():
     horarios = coletar_horarios()
-    brancos = brancos_da_hora_atual(horarios)
 
-    if len(brancos) < 2:
-        enviar_telegram("⚠️ Ainda não existem 2 brancos nesta hora.")
+    if len(horarios) < 2:
+        enviar_telegram("⚠️ Ainda não existem 2 brancos no histórico.")
         return
 
-    resultado = calcular_previsao(brancos)
-    if not resultado:
-        enviar_telegram("❌ Não foi possível calcular a previsão.")
-        return
+    brancos = ultimos_dois_brancos(horarios)
 
-    primeiro, segundo, previsao, soma = resultado
+    primeiro, segundo, previsao, soma = calcular_previsao(brancos)
 
     mensagem = (
         "📊 <b>Branco Detectado</b>\n\n"
-        f"⏰ <b>Horário Previsto:</b> {previsao.strftime('%H:%M')}\n\n"
-        "⚠️ <b>Observação:</b> Proteção de 1 minuto antes e 1 minuto depois do horário previsto"
+        f"🕒 Últimos brancos:\n"
+        f"• {primeiro.strftime('%H:%M:%S')}\n"
+        f"• {segundo.strftime('%H:%M:%S')}\n\n"
+        f"⏰ <b>Previsão:</b> {previsao.strftime('%H:%M')}\n"
+        "⚠️ Proteção ±1 minuto"
     )
-    enviar_telegram(mensagem)
 
-    # Iniciar monitoramento automático do Gale
+    enviar_telegram(mensagem)
     monitorar_branco(previsao)
 
 if __name__ == "__main__":
     main()
-
